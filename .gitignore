@@ -1,5 +1,6 @@
-/target
-/dist
+node_modules/
+dist/
+release/
 /vendor/bin
 /vendor/tmp
 *.log

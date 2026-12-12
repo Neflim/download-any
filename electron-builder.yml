@@ -1,0 +1,36 @@
+appId: com.neflim.downloadany
+productName: Download Any
+artifactName: download-any-${version}-${os}-${arch}.${ext}
+directories:
+  output: release
+files:
+  - dist/**
+  - package.json
+  - "!**/*.map"
+asar: true
+
+# Los binarios (yt-dlp, ffmpeg, ffprobe, qjs) se copian fuera del asar, a
+# <resources>/bin, para poder ejecutarlos. Los baja scripts/fetch-binaries.*
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  extraResources:
+    - from: vendor/bin/windows-x86_64
+      to: bin
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+  category: AudioVideo
+  extraResources:
+    - from: vendor/bin/linux-x86_64
+      to: bin
+  syncDesktopName: true

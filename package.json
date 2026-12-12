@@ -1,0 +1,27 @@
+{
+  "name": "download-any",
+  "productName": "Download Any",
+  "version": "0.2.0",
+  "description": "App de escritorio para descargar videos y audios de YouTube, Twitter e Instagram con yt-dlp y ffmpeg empaquetados",
+  "main": "dist/main.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "check": "npm run typecheck && npm test",
+    "dist:win": "npm run build && electron-builder --win --x64",
+    "dist:linux": "npm run build && electron-builder --linux --x64"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "author": "Neflim",
+  "desktopName": "download-any.desktop"
+}

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:"
+    />
+    <title>Download Any</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>Download Any</h1>
+        <p class="subtitle">Descargá videos y audios de YouTube, Twitter e Instagram</p>
+      </div>
+      <div class="topbar-right">
+        <span id="runtime-badge" class="badge badge-warn">Iniciando...</span>
+        <button id="update-btn" class="btn" disabled>Actualizar</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="update-banner" class="banner" hidden>
+        <span id="update-text"></span>
+        <button class="banner-close" data-close="update-banner" title="Cerrar">×</button>
+      </div>
+
+      <section class="card">
+        <h2>Enlace</h2>
+        <div class="row">
+          <div class="url-field">
+            <input id="url" type="text" placeholder="Pegá el enlace acá..." spellcheck="false" autocomplete="off" />
+            <span id="platform-badge" class="platform" hidden></span>
+          </div>
+          <button id="paste-btn" class="btn">Pegar</button>
+          <button id="download-btn" class="btn btn-primary">Descargar</button>
+          <button id="cancel-btn" class="btn btn-danger" hidden>Cancelar</button>
+        </div>
+        <label id="playlist-row" class="toggle" hidden>
+          <input id="playlist" type="checkbox" />
+          <span>¿Descargar la playlist completa?</span>
+        </label>
+
+        <div id="progress-wrap" hidden>
+          <div class="progress"><div id="progress-bar"></div></div>
+        </div>
+        <div id="status-banner" class="banner" hidden>
+          <span id="status-text"></span>
+          <button id="open-folder-btn" class="btn btn-small" hidden>Abrir carpeta</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Formato</h2>
+        <div id="mode-group" class="segmented"></div>
+
+        <div id="video-options" class="grid-2">
+          <div>
+            <h3>Calidad</h3>
+            <div id="quality-group" class="segmented wrap"></div>
+          </div>
+          <div>
+            <h3>Tipo de archivo</h3>
+            <div id="container-group" class="segmented wrap"></div>
+          </div>
+        </div>
+
+        <div id="audio-options" hidden>
+          <h3>Formato de audio</h3>
+          <div id="audio-group" class="segmented wrap"></div>
+        </div>
+
+        <h3>Guardar en</h3>
+        <div class="row">
+          <input id="output-dir" type="text" spellcheck="false" />
+          <button id="choose-dir-btn" class="btn">Elegir...</button>
+        </div>
+        <div class="row presets">
+          <button class="btn btn-small" data-preset="downloads">Descargas</button>
+          <button class="btn btn-small" data-preset="videos">Videos</button>
+          <button class="btn btn-small" data-preset="music">Música</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Opciones</h2>
+        <label class="toggle">
+          <input id="embed-thumbnail" type="checkbox" />
+          <span>Incluir portada</span>
+          <small id="thumbnail-note" class="note" hidden>Portada no compatible con este formato</small>
+        </label>
+        <label class="toggle"><input id="embed-metadata" type="checkbox" /><span>Incluir información del video</span></label>
+        <label class="toggle"><input id="download-subs" type="checkbox" /><span>Descargar subtítulos</span></label>
+        <label class="toggle" id="embed-subs-row">
+          <input id="embed-subs" type="checkbox" /><span>Incrustar subtítulos en el video</span>
+        </label>
+        <label class="toggle"><input id="sponsorblock" type="checkbox" /><span>Saltar anuncios integrados</span></label>
+        <div id="subs-langs-row" class="field" hidden>
+          <span class="field-label">Idiomas de subtítulos</span>
+          <input id="subtitle-langs" type="text" placeholder="es,en" spellcheck="false" />
+        </div>
+
+        <h3>Sesión del navegador (opcional, para contenido privado)</h3>
+        <div id="cookies-group" class="segmented wrap"></div>
+
+        <button id="advanced-toggle" class="link-btn">Más opciones ▼</button>
+        <div id="advanced" hidden>
+          <div class="field">
+            <span class="field-label">Nombre del archivo</span>
+            <input id="output-template" type="text" placeholder="%(title)s [%(id)s].%(ext)s" spellcheck="false" />
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <span class="field-label">Límite de velocidad</span>
+              <input id="rate-limit" type="text" placeholder="Ej: 5M (sin límite si está vacío)" spellcheck="false" />
+            </div>
+            <div class="field">
+              <span class="field-label">Opciones personalizadas</span>
+              <input id="extra-args" type="text" placeholder="Opciones adicionales (opcional)" spellcheck="false" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="logs-card" class="card" hidden>
+        <div class="row space-between">
+          <button id="logs-toggle" class="link-btn">Ver registro ▼</button>
+          <div class="row">
+            <button id="copy-logs-btn" class="btn btn-small">Copiar registro</button>
+            <button id="clear-logs-btn" class="btn btn-small">Limpiar</button>
+          </div>
+        </div>
+        <pre id="logs" hidden></pre>
+      </section>
+    </main>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
