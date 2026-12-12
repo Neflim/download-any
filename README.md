@@ -39,7 +39,7 @@ npm run dist:linux   # Linux: AppImage en release/
 ```
 
 El workflow de GitHub Actions (`.github/workflows/release.yml`) hace lo mismo para Windows y Linux.
-Se lanza a mano desde la pestaña Actions o al subir un tag `v*`, y en ese caso publica un release.
+Cada push a la rama `electron` compila y publica un release automático (`electron-v<versión>-build.<n>`). También se puede lanzar a mano desde la pestaña Actions.
 
 ## Estructura
 
