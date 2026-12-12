@@ -1,5 +1,5 @@
 use crate::bundled::BundledRuntime;
-use crate::config::{AudioFormat, DownloadConfig, DownloadMode, VideoContainer};
+use crate::config::{AudioFormat, CookiesBrowser, DownloadConfig, DownloadMode, VideoContainer};
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -286,7 +286,13 @@ pub fn build_ytdlp_args(
         args.push("sponsor".to_string());
     }
 
-    if let Some(browser) = config.cookies_browser.ytdlp_value() {
+    if config.cookies_browser == CookiesBrowser::File {
+        let file = config.cookies_file.trim();
+        if !file.is_empty() {
+            args.push("--cookies".to_string());
+            args.push(file.to_string());
+        }
+    } else if let Some(browser) = config.cookies_browser.ytdlp_value() {
         args.push("--cookies-from-browser".to_string());
         args.push(browser.to_string());
     }
@@ -403,6 +409,88 @@ impl CancelHandle {
     }
 }
 
+/// Si se eligió "Archivo cookies.txt", verifica que el archivo exista antes de lanzar yt-dlp.
+pub fn validate_cookies_file(config: &DownloadConfig) -> Result<(), String> {
+    if config.cookies_browser != CookiesBrowser::File {
+        return Ok(());
+    }
+    let file = config.cookies_file.trim();
+    if file.is_empty() {
+        return Err(
+            "Elegiste usar un archivo de cookies pero no seleccionaste ninguno. \
+             Elegilo en Ajustes → Red."
+                .to_string(),
+        );
+    }
+    if !Path::new(file).is_file() {
+        return Err(format!("No se encontró el archivo de cookies: {file}"));
+    }
+    Ok(())
+}
+
+/// Traduce los errores conocidos de yt-dlp a un mensaje claro en español.
+/// Devuelve None si no reconoce el error (se muestra el mensaje genérico).
+pub fn friendly_error(error_lines: &[String], config: &DownloadConfig) -> Option<String> {
+    let text = error_lines.join("\n").to_lowercase();
+    let browser = config.cookies_browser;
+    let name = browser.label();
+
+    if text.contains("could not copy chrome cookie database") {
+        return Some(format!(
+            "No se pudieron leer las cookies de {name} porque el navegador está abierto. \
+             Cerralo por completo (también desde la bandeja del sistema) y volvé a intentar, \
+             o usá Firefox o un archivo cookies.txt."
+        ));
+    }
+    if text.contains("failed to decrypt with dpapi")
+        || text.contains("app-bound encryption")
+        || text.contains("failed to decrypt")
+    {
+        return Some(format!(
+            "{name} cifra sus cookies de una forma que yt-dlp no puede leer en Windows. \
+             Usá Firefox o exportá un archivo cookies.txt."
+        ));
+    }
+    if text.contains("could not find") && text.contains("cookies database") {
+        return Some(format!(
+            "No se encontraron cookies de {name}. ¿Está instalado y con una sesión iniciada?"
+        ));
+    }
+    if text.contains("invalid netscape format cookies file")
+        || (text.contains("cookies") && text.contains("netscape"))
+    {
+        return Some(
+            "El archivo de cookies no tiene el formato correcto. \
+             Exportalo en formato Netscape (cookies.txt)."
+                .to_string(),
+        );
+    }
+
+    let needs_login = text.contains("nsfw tweet requires authentication")
+        || text.contains("sensitive content")
+        || text.contains("requires authentication")
+        || text.contains("login required")
+        || text.contains("sign in to confirm your age")
+        || text.contains("use --cookies")
+        || (text.contains("[twitter]") && text.contains("video #") && text.contains("is unavailable"));
+    if needs_login {
+        return Some(if browser == CookiesBrowser::None {
+            "Este contenido necesita una sesión iniciada (puede estar marcado como delicado, \
+             tener restricción de edad o ser privado). Elegí Firefox o un archivo cookies.txt \
+             en Ajustes → Red, con una cuenta que pueda verlo."
+                .to_string()
+        } else {
+            format!(
+                "Este contenido necesita una sesión iniciada y las cookies de {name} no alcanzaron. \
+                 Revisá que la cuenta tenga la sesión abierta y pueda verlo \
+                 (en X: activá \"Mostrar contenido delicado\")."
+            )
+        });
+    }
+
+    None
+}
+
 /// Spawns yt-dlp in a background thread and streams progress + log events to `tx`.
 pub fn start_download(
     runtime: BundledRuntime,
@@ -438,6 +526,14 @@ pub fn start_download(
                     "No se pudo crear la carpeta de descargas ({}): {err}",
                     target_dir.display()
                 ),
+            });
+            return;
+        }
+
+        if let Err(message) = validate_cookies_file(&config) {
+            let _ = tx.send(DownloadEvent::Finished {
+                success: false,
+                message,
             });
             return;
         }
@@ -506,13 +602,28 @@ pub fn start_download(
             }
         }
 
+        // Guarda las líneas de error para traducir los problemas conocidos al final.
+        let error_lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let remember_error = {
+            let error_lines = error_lines.clone();
+            move |line: &str| {
+                if line.contains("ERROR") || line.contains("WARNING") {
+                    if let Ok(mut lines) = error_lines.lock() {
+                        lines.push(line.to_string());
+                    }
+                }
+            }
+        };
+
         // Read stderr in a helper thread so pipes never deadlock
         let tx_err = tx.clone();
+        let remember_err = remember_error.clone();
         let err_thread = std::thread::spawn(move || {
             if let Some(stderr) = stderr {
                 for_each_line_lossy(stderr, |line| {
                     let trimmed = line.trim();
                     if !trimmed.is_empty() {
+                        remember_err(trimmed);
                         let _ = tx_err.send(DownloadEvent::Log(trimmed.to_string()));
                     }
                 });
@@ -531,6 +642,7 @@ pub fn start_download(
                 } else {
                     let trimmed = line.trim();
                     if !trimmed.is_empty() {
+                        remember_error(trimmed);
                         let _ = tx.send(DownloadEvent::Log(trimmed.to_string()));
                     }
                 }
@@ -562,8 +674,11 @@ pub fn start_download(
             }
             Some(status) => {
                 let msg = if status.code().is_some() {
-                    "No se pudo completar la descarga. Abrí el registro para ver el detalle."
-                        .to_string()
+                    let errors = error_lines.lock().map(|l| l.clone()).unwrap_or_default();
+                    friendly_error(&errors, &config).unwrap_or_else(|| {
+                        "No se pudo completar la descarga. Abrí el registro para ver el detalle."
+                            .to_string()
+                    })
                 } else {
                     "Descarga cancelada.".to_string()
                 };
@@ -712,6 +827,102 @@ pub fn start_update(runtime: BundledRuntime, tx: Sender<UpdateEvent>) {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    fn cfg_with(browser: CookiesBrowser) -> DownloadConfig {
+        DownloadConfig {
+            cookies_browser: browser,
+            ..DownloadConfig::default()
+        }
+    }
+
+    fn lines(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn uses_cookies_file_when_selected() {
+        let mut config = cfg_with(CookiesBrowser::File);
+        config.cookies_file = r"C:\Users\Josue\cookies.txt".to_string();
+        let args = build_ytdlp_args("https://x.com/a/status/1", &config, Path::new("/ff"), None);
+        let pos = args.iter().position(|a| a == "--cookies").expect("falta --cookies");
+        assert_eq!(args[pos + 1], r"C:\Users\Josue\cookies.txt");
+        assert!(!args.iter().any(|a| a == "--cookies-from-browser"));
+    }
+
+    #[test]
+    fn uses_browser_cookies_when_selected() {
+        let args = build_ytdlp_args(
+            "https://x.com/a/status/1",
+            &cfg_with(CookiesBrowser::Brave),
+            Path::new("/ff"),
+            None,
+        );
+        let pos = args.iter().position(|a| a == "--cookies-from-browser").unwrap();
+        assert_eq!(args[pos + 1], "brave");
+        assert!(!args.iter().any(|a| a == "--cookies"));
+    }
+
+    #[test]
+    fn validates_cookies_file() {
+        assert!(validate_cookies_file(&cfg_with(CookiesBrowser::None)).is_ok());
+        assert!(validate_cookies_file(&cfg_with(CookiesBrowser::File)).is_err());
+
+        let mut config = cfg_with(CookiesBrowser::File);
+        config.cookies_file = "/no/existe/cookies.txt".to_string();
+        assert!(validate_cookies_file(&config).unwrap_err().contains("No se encontró"));
+
+        let tmp = std::env::temp_dir().join("download-any-test-cookies.txt");
+        std::fs::write(&tmp, "# Netscape HTTP Cookie File\n").unwrap();
+        config.cookies_file = tmp.to_string_lossy().to_string();
+        assert!(validate_cookies_file(&config).is_ok());
+        let _ = std::fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn explains_locked_chromium_cookies() {
+        let errors = lines(&[
+            "ERROR: Could not copy Chrome cookie database. See  https://github.com/yt-dlp/yt-dlp/issues/7271  for more info",
+        ]);
+        let msg = friendly_error(&errors, &cfg_with(CookiesBrowser::Brave)).unwrap();
+        assert!(msg.contains("Brave"));
+        assert!(msg.contains("Cerralo por completo"));
+    }
+
+    #[test]
+    fn explains_encrypted_chromium_cookies() {
+        let errors = lines(&["ERROR: Failed to decrypt with DPAPI. See  https://github.com/yt-dlp/yt-dlp/issues/10927  for more info"]);
+        let msg = friendly_error(&errors, &cfg_with(CookiesBrowser::Edge)).unwrap();
+        assert!(msg.contains("Edge"));
+        assert!(msg.contains("cookies.txt"));
+    }
+
+    #[test]
+    fn explains_sensitive_twitter_content() {
+        let errors = lines(&["ERROR: [twitter] 2131552920017801591: Video #1 is unavailable"]);
+        let without = friendly_error(&errors, &cfg_with(CookiesBrowser::None)).unwrap();
+        assert!(without.contains("sesión iniciada"));
+        assert!(without.contains("Firefox"));
+
+        let with = friendly_error(&errors, &cfg_with(CookiesBrowser::Firefox)).unwrap();
+        assert!(with.contains("Firefox"));
+        assert!(with.contains("contenido delicado"));
+    }
+
+    #[test]
+    fn leaves_unknown_errors_alone() {
+        let errors = lines(&["ERROR: [generic] Unable to download webpage: HTTP Error 404"]);
+        assert!(friendly_error(&errors, &cfg_with(CookiesBrowser::None)).is_none());
+        let deleted = lines(&["ERROR: [twitter] 123: Requested tweet is unavailable"]);
+        assert!(friendly_error(&deleted, &cfg_with(CookiesBrowser::None)).is_none());
+    }
+
+    #[test]
+    fn old_config_without_cookies_file_still_loads() {
+        let mut value = serde_json::to_value(DownloadConfig::default()).unwrap();
+        value.as_object_mut().unwrap().remove("cookies_file");
+        let cfg: DownloadConfig = serde_json::from_value(value).unwrap();
+        assert!(cfg.cookies_file.is_empty());
+    }
 
     #[test]
     fn detects_supported_platforms_automatically() {

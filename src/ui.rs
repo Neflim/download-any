@@ -98,6 +98,7 @@ pub struct DownloadAnyApp {
     subtitle_langs_input: Entity<InputState>,
     rate_limit_input: Entity<InputState>,
     extra_args_input: Entity<InputState>,
+    cookies_file_input: Entity<InputState>,
 
     // Active download & updater state
     status: DownloadStatus,
@@ -183,6 +184,17 @@ impl DownloadAnyApp {
                 .default_value(default_extra)
         });
 
+        #[cfg(windows)]
+        let cookies_placeholder = r"C:\Users\usuario\Downloads\cookies.txt";
+        #[cfg(not(windows))]
+        let cookies_placeholder = "/home/usuario/cookies.txt";
+        let default_cookies = config.cookies_file.clone();
+        let cookies_file_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(cookies_placeholder)
+                .default_value(default_cookies)
+        });
+
         // Prepare bundled runtime asynchronously so the window opens immediately.
         let (tx, rx) = mpsc::channel::<Result<BundledRuntime, String>>();
         std::thread::spawn(move || {
@@ -227,6 +239,7 @@ impl DownloadAnyApp {
             subtitle_langs_input,
             rate_limit_input,
             extra_args_input,
+            cookies_file_input,
             status: DownloadStatus::Idle,
             update_status: UpdateStatus::Idle,
             progress_percent: 0.0,
@@ -248,6 +261,7 @@ impl DownloadAnyApp {
         self.config.subtitle_langs = self.subtitle_langs_input.read(cx).value().to_string();
         self.config.rate_limit = self.rate_limit_input.read(cx).value().to_string();
         self.config.extra_args = self.extra_args_input.read(cx).value().to_string();
+        self.config.cookies_file = self.cookies_file_input.read(cx).value().to_string();
         self.config.save();
     }
 
@@ -572,6 +586,32 @@ impl DownloadAnyApp {
             {
                 let _ = this.update_in(cx, |app, window, cx| {
                     app.set_preset_dir(Some(selected_dir), window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn choose_cookies_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Elegir archivo cookies.txt".into()),
+        });
+
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await
+                && let Some(file) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, window, cx| {
+                    let s = file.to_string_lossy().to_string();
+                    app.config.cookies_file = s.clone();
+                    app.config.save();
+                    app.cookies_file_input.update(cx, |input, cx| {
+                        input.set_value(s, window, cx);
+                    });
+                    cx.notify();
                 });
             }
         })
@@ -1856,12 +1896,60 @@ impl DownloadAnyApp {
                             selected,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            this.sync_inputs_to_config(cx);
                             this.config.cookies_browser = browser;
                             this.config.save();
                             cx.notify();
                         }))
                     }),
                 );
+
+                let cookies_help = match self.config.cookies_browser {
+                    CookiesBrowser::None => {
+                        "Solo hace falta para contenido privado, delicado o con restricción de edad."
+                    }
+                    CookiesBrowser::Firefox => {
+                        "Usa la sesión de Firefox. Funciona aunque el navegador esté abierto."
+                    }
+                    CookiesBrowser::File => {
+                        "Exportá las cookies del sitio con una extensión como \"Get cookies.txt LOCALLY\" \
+                         (formato Netscape) y elegí el archivo. Funciona con cualquier navegador."
+                    }
+                    _ if cfg!(windows) => {
+                        "En Windows, Chrome, Edge y Brave bloquean y cifran sus cookies: cerralo por \
+                         completo antes de descargar, y si igual falla usá Firefox o un archivo cookies.txt."
+                    }
+                    _ => "Cerrá el navegador antes de descargar si yt-dlp no puede leer sus cookies.",
+                };
+
+                let cookies_file_row = (self.config.cookies_browser == CookiesBrowser::File).then(|| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().child(styled_input_box(&self.cookies_file_input)))
+                        .child(
+                            div()
+                                .id("choose-cookies-btn")
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .px_3()
+                                .py_2()
+                                .rounded_lg()
+                                .cursor_pointer()
+                                .bg(rgb(0xf2f2f2))
+                                .hover(|s| s.bg(rgb(0xffffff)))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(0x0a0a0a))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.choose_cookies_file(window, cx);
+                                }))
+                                .child(svg_icon(ICON_FOLDER, 14.0, rgb(0x0a0a0a)))
+                                .child("Elegir archivo"),
+                        )
+                });
 
                 div()
                     .flex()
@@ -1872,7 +1960,14 @@ impl DownloadAnyApp {
                             .child(section_label(
                                 "SESIÓN DEL NAVEGADOR (OPCIONAL, PARA CONTENIDO PRIVADO)",
                             ))
-                            .child(cookies_row),
+                            .child(cookies_row)
+                            .children(cookies_file_row)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x888888))
+                                    .child(cookies_help),
+                            ),
                     )
                     .child(
                         section_card()

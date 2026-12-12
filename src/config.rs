@@ -141,6 +141,9 @@ pub enum CookiesBrowser {
     Chromium,
     Brave,
     Edge,
+    /// Archivo cookies.txt exportado (formato Netscape). Funciona con cualquier
+    /// navegador aunque esté abierto.
+    File,
 }
 
 impl CookiesBrowser {
@@ -151,6 +154,7 @@ impl CookiesBrowser {
         Self::Chromium,
         Self::Brave,
         Self::Edge,
+        Self::File,
     ];
 
     pub fn label(self) -> &'static str {
@@ -161,9 +165,17 @@ impl CookiesBrowser {
             Self::Chromium => "Chromium",
             Self::Brave => "Brave",
             Self::Edge => "Edge",
+            Self::File => "Archivo cookies.txt",
         }
     }
 
+    /// Navegador basado en Chromium: en Windows su base de cookies queda
+    /// bloqueada mientras está abierto y además viene cifrada.
+    pub fn is_chromium_based(self) -> bool {
+        matches!(self, Self::Chrome | Self::Chromium | Self::Brave | Self::Edge)
+    }
+
+    /// Valor para `--cookies-from-browser` (None para Ninguno y para Archivo).
     pub fn ytdlp_value(self) -> Option<&'static str> {
         match self {
             Self::None => None,
@@ -172,6 +184,7 @@ impl CookiesBrowser {
             Self::Chromium => Some("chromium"),
             Self::Brave => Some("brave"),
             Self::Edge => Some("edge"),
+            Self::File => None,
         }
     }
 }
@@ -192,6 +205,9 @@ pub struct DownloadConfig {
     pub no_playlist: bool,
     pub sponsorblock_remove: bool,
     pub cookies_browser: CookiesBrowser,
+    /// Ruta al cookies.txt cuando `cookies_browser` es `File`.
+    #[serde(default)]
+    pub cookies_file: String,
     pub rate_limit: String,
     pub extra_args: String,
 }
@@ -217,6 +233,7 @@ impl Default for DownloadConfig {
             no_playlist: true,
             sponsorblock_remove: false,
             cookies_browser: CookiesBrowser::None,
+            cookies_file: String::new(),
             rate_limit: String::new(),
             extra_args: String::new(),
         }
